@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  macos-tests:
+    name: swift test (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        run: swift test
+
+  ios-build:
+    name: iOS build (PortalKit, CAFilterKit)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build PortalKit
+        run: xcodebuild -scheme PortalKit -destination 'generic/platform=iOS Simulator' build
+      - name: Build CAFilterKit
+        run: xcodebuild -scheme CAFilterKit -destination 'generic/platform=iOS Simulator' build

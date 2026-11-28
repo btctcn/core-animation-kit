@@ -1,0 +1,52 @@
+# Contributing
+
+## Build & test
+
+```bash
+# If xcode-select points at Command Line Tools, select Xcode's toolchain first:
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+
+# macOS tests: CAPrivate + CAFilterKit (PortalKit compiles to an empty module
+# on macOS, its tests are UIKit-only).
+swift test
+
+# iOS builds
+xcodebuild -scheme PortalKit -destination 'generic/platform=iOS Simulator' build
+xcodebuild -scheme CAFilterKit -destination 'generic/platform=iOS Simulator' build
+
+# iOS tests (PortalKit KVC round-trip, safe mode, CAFilter inputs) on a
+# simulator — pick a booted/available device id from `xcrun simctl list`:
+xcodebuild test -scheme core-animation-kit-Package \
+  -destination 'platform=iOS Simulator,id=<UDID>'
+```
+
+The demo is generated from `Examples/PortalPlayground/project.yml` with
+[XcodeGen](https://github.com/yonaskolb/XcodeGen); the `.xcodeproj` is not
+committed.
+
+## Ground rules
+
+- **Private classes are runtime-only.** `_UIPortalView`, `CAFilter`,
+  `CABackdropLayer` are resolved by name through `CAPrivate`; never link a
+  private symbol and never add a private header.
+- **Every private-API use is gated** by `PortalConfiguration.usesPrivateAPIs`
+  (or `LayerFilter.isAvailable` / `BackdropBlur.isAvailable` in CAFilterKit).
+  The App Store–safe path must keep working when new effects are added.
+- **CAPrivate stays internal.** It is a target, not a product; its API uses
+  Swift `package` access, so consumers cannot import it. Public products expose
+  only Swift/UIKit types.
+- **UIKit code lives behind `#if canImport(UIKit)`** so the package still builds
+  and `swift test` runs on macOS.
+- **`CAFilter` inputs are KVC, not properties.** It keeps them in a dictionary
+  and does not answer `setInput…:` selectors; use `KVCAccess.forceSet` for those
+  keys, not the selector-guarded `set`.
+- **Blur path:** use `gaussianBlur` on a `CABackdropLayer` with an alpha mask
+  (`BackdropBlur` + `DistanceMask`). `variableBlur` was unreliable on iOS 27.
+- Every piece of pure math (color matrices, distance masks) needs a unit test
+  with a worked example; private-API tests skip when the class is unavailable.
+
+## Licensing & attribution
+
+New contributions are MIT and must be original — this is a clean-room
+implementation. The techniques are described by the **Lazy Var** Telegram
+channel (`@lazy_var`); do not paste code from unlicensed repositories.

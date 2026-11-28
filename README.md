@@ -1,0 +1,231 @@
+# core-animation-kit
+
+Foundation libraries over a thin, runtime-only layer on top of private Core
+Animation. Two products today:
+
+- **PortalKit** — a typed Swift API over the private `_UIPortalView` /
+  `CAPortalLayer`: replicate one view's content elsewhere without copying the
+  hierarchy or snapshotting every frame.
+- **CAFilterKit** — a typed wrapper over the private `CAFilter`
+  (`colorMatrix`, `gaussianBlur`, `vibrance`, compositing `plusL`) plus an SDF
+  alpha mask for blurred-edge cross-fades.
+
+Both share **CAPrivate**, a package-internal target that owns all
+`NSClassFromString` / KVC plumbing so it is not duplicated across libraries.
+`CAPrivate` is **not** a product: consumers can only depend on `PortalKit` /
+`CAFilterKit`.
+
+> Technique described by the **Lazy Var** Telegram channel (`@lazy_var`). This
+> is an independent clean-room implementation — see [Attribution](#attribution).
+
+## Status
+
+- `CAPrivate` — runtime class resolution, availability checks, guarded KVC
+  (`package` access; not exported).
+- `PortalKit` — `PortalView` container (never a subclass of the private class),
+  KVC-proxied properties, transparent source attach, snapshot / App Store–safe
+  mode, SwiftUI modifier, `AVPlayerLayerSupport` dirty-flag helper.
+- `CAFilterKit` — `ColorMatrix4x5`, `LayerFilter`
+  (`colorMatrix`, `gaussianBlur`, `vibrance`, experimental `variableBlur`),
+  `CompositingFilter` (`plusL`, …), `DistanceMask` (rounded-rect SDF),
+  `BackdropBlur` (the recommended blur path: `gaussianBlur` on a
+  `CABackdropLayer` + alpha mask).
+
+Private API note: the libraries touch `_UIPortalView`, `CAFilter` and
+`CABackdropLayer`, resolved by name at runtime. Missing classes degrade to a
+snapshot / no filter instead of crashing. **For App Store submission set
+`usesPrivateAPIs = false` / gate every filter on `isAvailable`**; otherwise the
+private APIs carry the usual review risk. This is research/education code, not
+a drop-in production component.
+
+Deployment: `Package.swift` declares iOS 13 / macOS 13, but the Xcode 27
+toolchain builds iOS with a **minimum of iOS 15** — the lower declaration is
+honest only on older toolchains.
+
+## Screenshots
+
+All from `Examples/PortalPlayground` on the iPhone 18 Pro Max / iOS 27.2
+simulator.
+
+| Mode | Live portal | App Store–safe (snapshot) |
+| --- | --- | --- |
+| `matchesPosition = true` — "hole in the wall" | ![hole live](Screenshots/hole_live.png) | ![hole safe](Screenshots/hole_safe.png) |
+
+| PiP (`matchesPosition = false`) | Reflection (`matchesTransform`) |
+| --- | --- |
+| ![pip](Screenshots/pip.png) | ![mirror](Screenshots/mirror.png) |
+
+| `AVPlayerLayer` through a portal | CAFilterKit (`colorMatrix`, backdrop blur) |
+| --- | --- |
+| ![video](Screenshots/video.png) | ![filters](Screenshots/filters_on.png) |
+
+At rest the portal and the snapshot render **pixel-identically** (see
+[What is tested](#what-is-tested-what-is-not)).
+
+## Architecture
+
+```
+CAPrivate                 internal target (not a product)
+  PrivateClass            class names + availability
+  PrivateUIView/Layer     runtime factories (alloc/init by name)
+  KVCAccess               guarded KVC; forceSet for CAFilter's dictionary KVC
+
+PortalKit                 product
+  PortalConfiguration     flags mirroring _UIPortalView
+  PortalView              UIView container; private instance pinned to bounds
+  SnapshotOverlay         static fallback, captured after layout in a window
+  AVPlayerLayerSupport    infinite dirty-flag animation helper
+  PortalView+SwiftUI      PortalViewRepresentable + .portal(to:)
+
+CAFilterKit               product
+  ColorMatrix4x5          4×5, row-major
+  LayerFilter             runtime CAFilter factories + apply(to:)
+  CompositingFilter       plusL / plusD / sourceOver / multiply
+  DistanceMask            rounded-rect signed-distance alpha mask
+  BackdropBlur            gaussianBlur on CABackdropLayer + mask (main path)
+```
+
+A portal is a **container**: `PortalView` creates an `_UIPortalView` lazily and
+pins it to its bounds. Every public property is stored on the container and
+pushed into the private instance through KVC; it is never a subclass.
+
+## Usage
+
+### PortalKit (UIKit)
+
+```swift
+import PortalKit
+
+let portal = PortalView(sourceView: card)
+portal.matchesPosition = true          // "hole in the wall"; false = PiP
+portal.hidesSourceView = false
+portal.frame = someFrame
+view.addSubview(portal)
+```
+
+A detached source is attached to the portal at `alpha = 0` and shown only
+through it, because `CAPortalLayer` cannot composite a source that is not in
+the render tree. A source that already lives in the hierarchy (a full-screen
+background for `matchesPosition = true`) is used as is — that is the
+"hole in the wall" setup: the portal samples the fragment of the background
+that lines up with its window position.
+
+SwiftUI:
+
+```swift
+Color.clear
+    .frame(width: 160, height: 160)
+    .portal(to: sourceView, configuration: .init(matchesPosition: true))
+```
+
+Safe mode (static snapshot, no private class touched):
+
+```swift
+let portal = PortalView(sourceView: source,
+                        configuration: .init(usesPrivateAPIs: false))
+```
+
+### PortalKit (AVPlayerLayer)
+
+```swift
+AVPlayerLayerSupport.enable(in: videoView)   // dirty-flag each frame
+```
+
+See the honest note in [What is tested](#what-is-tested-what-is-not).
+
+### CAFilterKit
+
+```swift
+import CAFilterKit
+
+if let sepia = LayerFilter.colorMatrix(.sepia(intensity: 0.9)) {
+    sepia.apply(to: layer)
+}
+
+// Recommended blur path: backdrop layer + alpha mask.
+let mask = DistanceMask.roundedRect(size: size, cornerRadius: 16, feather: 28)
+if let blur = BackdropBlur.makeLayer(size: size, radius: 12, mask: mask) {
+    layer.addSublayer(blur)
+}
+
+CompositingFilter.plusL.apply(to: layer)      // layer.compositingFilter = "plusL"
+```
+
+`variableBlur` is provided but marked experimental: on iOS 27 its mask is
+interpreted unreliably (pixel-identical output was observed). Prefer
+`gaussianBlur` + `DistanceMask`.
+
+## Running the example
+
+```bash
+brew install xcodegen
+cd Examples/PortalPlayground
+xcodegen generate
+open PortalPlayground.xcodeproj
+```
+
+Modes: Hole, PiP, Mirror, Video, Filters. Toggle **Safe mode** for the
+snapshot path, **Freeze animations** for deterministic screenshots. Scripted
+launch arguments (read through `UserDefaults`):
+
+```bash
+xcrun simctl launch <UDID> com.coreanimationkit.PortalPlayground \
+  -mode hole -safe 1 -pause 1
+# also: -mode pip|mirror|video|filters, -pan 0.5, -workaround 0, -filters 0
+```
+
+## What is tested, what is not
+
+Real runs on Xcode 27.2 / Swift 6.4.2, iOS 27.2 simulator (iPhone 18 Pro Max).
+
+**Unit tests**
+
+- `swift test` (macOS): **14/14** — CAPrivate KVC round-trip (bool/object,
+  unknown key no-op, class resolution), `ColorMatrix4x5` identity/scale/sepia,
+  `DistanceMask` size/gradient/sign, compositing filter assignment.
+- iOS simulator (`xcodebuild test -scheme core-animation-kit-Package`):
+  **23/23** — PortalKit 7 (availability, KVC round-trip written *into*
+  `_UIPortalView`, source attach + binding, safe mode creates no private view,
+  mode switching rebuilds, AV dirty marker), CAPrivate 4, CAFilterKit 12
+  (including `inputColorMatrix` and `inputRadius` actually reaching `CAFilter`).
+- iOS builds: `xcodebuild -scheme PortalKit` and `-scheme CAFilterKit` for the
+  iOS Simulator — **BUILD SUCCEEDED**; demo app — **BUILD SUCCEEDED**.
+
+**Simulator checks (screenshots above)**
+
+- `matchesPosition = true` hole mode: bubbles sample the background gradient and
+  scroll across it (live portal and snapshot variants).
+- `matchesPosition = false` PiP: over 0.7 s the **live** portal region changed
+  in **32.9%** of pixels; the **snapshot** (safe mode) region changed in
+  **0.0%** — the intended live-vs-static difference.
+- Portal vs snapshot **at rest**: pause both at a deterministic static layout
+  and diff the stage — **0 / 1,344,000 pixels differ** (max channel delta 2).
+- CAFilterKit: `colorMatrix` sepia visibly applied; with filters on vs off the
+  pattern tile differs in **22.6%** of pixels (backdrop blur + tint active).
+- `matchesTransform = true` reflection mode renders transformed content through
+  the portal.
+
+**Not verified / negative results**
+
+- **`AVPlayerLayer` frozen-frame bug did not reproduce on iOS 27.2.** With the
+  dirty-flag helper *disabled*, the portal still showed live video (two frames
+  0.7 s apart differed in ~31%, same as with the helper enabled). The
+  `AVPlayerLayerSupport` helper is provided for OS versions where the portal
+  freezes, but its effect is **unverified in this environment** — treat the
+  freeze as version-dependent.
+- `variableBlur`: experimental, unreliable on iOS 27 (see above).
+- Only the simulator was used; **no physical devices**, and no iOS 13/16
+  matrix. `matchesAlpha = true` is exposed but the demo keeps it off because a
+  detached source is attached at `alpha = 0`, which the mirrored alpha would
+  inherit.
+- App Store review behavior is not tested (private APIs).
+
+## Attribution
+
+The techniques are explained by the **Lazy Var** Telegram channel
+(`@lazy_var`). This repository reuses no code from existing projects; see
+`CONTRIBUTING.md` for the clean-room rule.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
