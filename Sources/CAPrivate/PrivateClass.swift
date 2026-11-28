@@ -7,6 +7,8 @@ package enum PrivateClass {
     package static let portalView = "_UIPortalView"
     package static let caFilter = "CAFilter"
     package static let backdropLayer = "CABackdropLayer"
+    package static let meshTransform = "CAMeshTransform"
+    package static let mutableMeshTransform = "CAMutableMeshTransform"
 
     package static func isAvailable(_ name: String) -> Bool {
         NSClassFromString(name) != nil

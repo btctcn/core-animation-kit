@@ -16,10 +16,12 @@ jobs:
         run: swift test
 
   ios-build:
-    name: iOS build (PortalKit, CAFilterKit)
+    name: iOS build (MeshKit, PortalKit, CAFilterKit)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Build MeshKit
+        run: xcodebuild -scheme MeshKit -destination 'generic/platform=iOS Simulator' build
       - name: Build PortalKit
         run: xcodebuild -scheme PortalKit -destination 'generic/platform=iOS Simulator' build
       - name: Build CAFilterKit

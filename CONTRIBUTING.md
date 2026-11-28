@@ -6,13 +6,14 @@
 # If xcode-select points at Command Line Tools, select Xcode's toolchain first:
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 
-# macOS tests: CAPrivate + CAFilterKit (PortalKit compiles to an empty module
-# on macOS, its tests are UIKit-only).
+# macOS tests: CAPrivate + CAFilterKit + MeshKit (PortalKit compiles to an
+# empty module on macOS, its tests are UIKit-only).
 swift test
 
 # iOS builds
 xcodebuild -scheme PortalKit -destination 'generic/platform=iOS Simulator' build
 xcodebuild -scheme CAFilterKit -destination 'generic/platform=iOS Simulator' build
+xcodebuild -scheme MeshKit -destination 'generic/platform=iOS Simulator' build
 
 # iOS tests (PortalKit KVC round-trip, safe mode, CAFilter inputs) on a
 # simulator — pick a booted/available device id from `xcrun simctl list`:
@@ -42,6 +43,14 @@ committed.
   keys, not the selector-guarded `set`.
 - **Blur path:** use `gaussianBlur` on a `CABackdropLayer` with an alpha mask
   (`BackdropBlur` + `DistanceMask`). `variableBlur` was unreliable on iOS 27.
+- **Mesh vertex layout is ABI.** The private `CAMeshVertex` is 40 bytes —
+  `{CGPoint from; CAPoint3D to}` (2D source, **3D** destination). Keep
+  `MeshVertex`/`MeshFace` byte-identical to the ObjC encodings; the
+  struct-layout test guards this. A 2D `to` misaligns the array and shatters
+  the render.
+- **Mesh private use is gated** by `MeshTransform.isAvailable` and the
+  instance's `usesPrivateAPIs`; `CALayer.meshTransform` assignment is a no-op in
+  the safe path.
 - Every piece of pure math (color matrices, distance masks) needs a unit test
   with a worked example; private-API tests skip when the class is unavailable.
 
