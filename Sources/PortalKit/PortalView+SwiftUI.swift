@@ -42,9 +42,9 @@ public extension View {
         to source: UIView,
         configuration: PortalConfiguration = PortalConfiguration()
     ) -> some View {
-        overlay {
-            PortalViewRepresentable(source: source, configuration: configuration)
-        }
+        // `overlay(_:alignment:)` is iOS 13; the closure-based `overlay { }`
+        // overload is iOS 15, which would break the declared deployment target.
+        overlay(PortalViewRepresentable(source: source, configuration: configuration))
     }
 }
 #endif
