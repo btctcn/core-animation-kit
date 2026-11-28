@@ -92,5 +92,71 @@ final class PortalViewTests: XCTestCase {
         AVPlayerLayerSupport.disable(in: source)
         XCTAssertFalse(AVPlayerLayerSupport.isEnabled(in: source))
     }
+
+    /// A portal source is often hidden at `alpha = 0`; the safe-mode fallback
+    /// must still capture its content instead of a transparent snapshot.
+    @MainActor
+    func testSafeModeCapturesHiddenSource() throws {
+        let source = UIView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        source.backgroundColor = .red
+        source.alpha = 0
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 160, height: 160))
+        let host = UIViewController()
+        window.rootViewController = host
+        host.loadViewIfNeeded()
+        host.view.frame = window.bounds
+        host.view.addSubview(source)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+
+        let portal = PortalView(
+            sourceView: source,
+            configuration: PortalConfiguration(usesPrivateAPIs: false)
+        )
+        portal.frame = CGRect(x: 40, y: 40, width: 40, height: 40)
+        host.view.addSubview(portal)
+        host.view.layoutIfNeeded()
+        portal.layoutIfNeeded()
+        portal.subviews.forEach { $0.layoutIfNeeded() }
+
+        let imageView = portal.subviews
+            .flatMap(\.subviews)
+            .compactMap { $0 as? UIImageView }
+            .first
+        let image = try XCTUnwrap(imageView?.image, "safe mode must capture the hidden source")
+        let center = try XCTUnwrap(centerColor(of: image), "captured image must expose a bitmap")
+        XCTAssertGreaterThan(center.0, 0.8, "captured hidden source is red")
+        XCTAssertGreaterThan(center.3, 0.8)
+    }
+
+    private func centerColor(of image: UIImage) -> (CGFloat, CGFloat, CGFloat, CGFloat)? {
+        guard let cgImage = image.cgImage else { return nil }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.draw(
+            cgImage,
+            in: CGRect(
+                x: -CGFloat(cgImage.width) / 2,
+                y: -CGFloat(cgImage.height) / 2,
+                width: CGFloat(cgImage.width),
+                height: CGFloat(cgImage.height)
+            )
+        )
+        return (
+            CGFloat(pixel[0]) / 255,
+            CGFloat(pixel[1]) / 255,
+            CGFloat(pixel[2]) / 255,
+            CGFloat(pixel[3]) / 255
+        )
+    }
 }
 #endif

@@ -4,11 +4,16 @@ import QuartzCore
 
 /// Static stand-in used when private APIs are off or unavailable.
 ///
-/// `snapshotView(afterScreenUpdates:)` returns a still copy, so the overlay is
-/// not live — that is the documented trade-off of the App Store–safe mode.
-/// Capture is deferred until the source is actually in a window with a
-/// non-zero size; capturing during the first (zero-sized) layout would yield a
-/// blank snapshot.
+/// The source is rendered once into an image, so the overlay is not live —
+/// that is the documented trade-off of the App Store–safe mode. Capture is
+/// deferred until the source is actually in a window with a non-zero size;
+/// capturing during the first (zero-sized) layout would yield a blank result.
+///
+/// A visible source takes a view snapshot; a hidden one (a portal source is
+/// often kept at `alpha = 0`, its content meant to be seen only through
+/// portals) is drawn with `CALayer.render(in:)`, because a view snapshot of an
+/// invisible view comes out blank. `render(in:)` draws the layer tree
+/// regardless of the layer's opacity, synchronously.
 @MainActor
 final class SnapshotOverlay: UIView {
 
@@ -28,12 +33,12 @@ final class SnapshotOverlay: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(source: UIView, matchesPosition: Bool, in container: UIView) {
+    func update(source: UIView, matchesPosition: Bool) {
         self.source = source
         self.matchesPosition = matchesPosition
         snapshot?.removeFromSuperview()
         snapshot = nil
-        captureIfPossible(in: container)
+        captureIfPossible()
     }
 
     override func didMoveToWindow() {
@@ -43,13 +48,13 @@ final class SnapshotOverlay: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if snapshot == nil, let container = superview {
-            captureIfPossible(in: container)
+        if snapshot == nil {
+            captureIfPossible()
         }
         layoutSnapshot()
     }
 
-    private func captureIfPossible(in container: UIView) {
+    private func captureIfPossible() {
         guard snapshot == nil,
               let source,
               bounds.width > 0, bounds.height > 0,
@@ -57,22 +62,29 @@ final class SnapshotOverlay: UIView {
               source.window != nil
         else { return }
 
-        // A detached source has to be in a hierarchy to render; it is normally
-        // kept at alpha 0, so raise it just for the capture and restore it.
-        let hadSuperview = source.superview != nil
-        let savedAlpha = source.alpha
-        withoutAnimations {
-            source.alpha = 1
-            if !hadSuperview {
-                container.insertSubview(source, at: 0)
-            }
+        // A visible source can be snapshotted directly, which also preserves
+        // contents that `render(in:)` cannot draw (e.g. AVPlayerLayer video).
+        // A hidden source is drawn layer-by-layer instead: its own opacity must
+        // not hide the content, and a view snapshot of an alpha-0 view is blank.
+        if source.alpha > 0.01, let viewSnapshot = source.snapshotView(afterScreenUpdates: false) {
+            snapshot = viewSnapshot
+            addSubview(viewSnapshot)
+            layoutSnapshot()
+            return
         }
-        container.layoutIfNeeded()
 
-        let captured = source.snapshotView(afterScreenUpdates: true)
-        withoutAnimations { source.alpha = savedAlpha }
+        // There is no window to render from until the source is in a window;
+        // `layoutSubviews` retries. The drawn image ignores the source's own
+        // opacity, so a hidden (alpha 0) source still yields its content.
+        let savedOpacity = source.layer.opacity
+        source.layer.opacity = 1
+        let image = UIGraphicsImageRenderer(bounds: source.bounds).image { context in
+            source.layer.render(in: context.cgContext)
+        }
+        source.layer.opacity = savedOpacity
 
-        guard let captured else { return }
+        let captured = UIImageView(image: image)
+        captured.contentMode = .scaleToFill
         snapshot = captured
         addSubview(captured)
         layoutSnapshot()
