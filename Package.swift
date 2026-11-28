@@ -12,6 +12,7 @@ let package = Package(
         //   .product(name: "PortalKit", package: "core-animation-kit")
         .library(name: "PortalKit", targets: ["PortalKit"]),
         .library(name: "CAFilterKit", targets: ["CAFilterKit"]),
+        .library(name: "MeshKit", targets: ["MeshKit"]),
     ],
     targets: [
         // Shared, package-internal runtime access to private Core Animation /
@@ -26,8 +27,13 @@ let package = Package(
         // CoreGraphics/QuartzCore only, so it builds and tests on macOS too.
         .target(name: "CAFilterKit", dependencies: ["CAPrivate"]),
 
+        // CoreAnimation/CoreGraphics only (no UIKit), so it builds and tests
+        // on macOS. Wraps the private CAMeshTransform.
+        .target(name: "MeshKit", dependencies: ["CAPrivate"]),
+
         .testTarget(name: "CAPrivateTests", dependencies: ["CAPrivate"]),
         .testTarget(name: "PortalKitTests", dependencies: ["PortalKit"]),
         .testTarget(name: "CAFilterKitTests", dependencies: ["CAFilterKit"]),
+        .testTarget(name: "MeshKitTests", dependencies: ["MeshKit"]),
     ]
 )

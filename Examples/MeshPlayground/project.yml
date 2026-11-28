@@ -1,0 +1,26 @@
+name: MeshPlayground
+options:
+  bundleIdPrefix: com.coreanimationkit
+  deploymentTarget:
+    iOS: "15.0"
+packages:
+  core-animation-kit:
+    path: ../..
+settings:
+  base:
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    SWIFT_VERSION: "6.0"
+targets:
+  MeshPlayground:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    dependencies:
+      - package: core-animation-kit
+        product: MeshKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.coreanimationkit.MeshPlayground
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait

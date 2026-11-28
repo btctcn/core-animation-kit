@@ -1,7 +1,7 @@
 # core-animation-kit
 
 Foundation libraries over a thin, runtime-only layer on top of private Core
-Animation. Two products today:
+Animation. Three products today:
 
 - **PortalKit** — a typed Swift API over the private `_UIPortalView` /
   `CAPortalLayer`: replicate one view's content elsewhere without copying the
@@ -9,11 +9,15 @@ Animation. Two products today:
 - **CAFilterKit** — a typed wrapper over the private `CAFilter`
   (`colorMatrix`, `gaussianBlur`, `vibrance`, compositing `plusL`) plus an SDF
   alpha mask for blurred-edge cross-fades.
+- **MeshKit** — an ergonomic wrapper over the private `CAMeshTransform`: build a
+  `rows × columns` vertex grid from a deformation closure, control subdivision,
+  animate it, and apply it to a `CALayer`. Ships ready-made deformers (bulge,
+  pinch, wave, cylinder, droplet, fisheye).
 
-Both share **CAPrivate**, a package-internal target that owns all
+All share **CAPrivate**, a package-internal target that owns all
 `NSClassFromString` / KVC plumbing so it is not duplicated across libraries.
 `CAPrivate` is **not** a product: consumers can only depend on `PortalKit` /
-`CAFilterKit`.
+`CAFilterKit` / `MeshKit`.
 
 > Technique described by the **Lazy Var** Telegram channel (`@lazy_var`). This
 > is an independent clean-room implementation — see [Attribution](#attribution).
@@ -30,13 +34,18 @@ Both share **CAPrivate**, a package-internal target that owns all
   `CompositingFilter` (`plusL`, …), `DistanceMask` (rounded-rect SDF),
   `BackdropBlur` (the recommended blur path: `gaussianBlur` on a
   `CABackdropLayer` + alpha mask).
+- `MeshKit` — `MeshTransform` (to/from modes, subdivision,
+  `@_spi(MeshKitInternal) rawMeshObject`), `CALayer.meshTransform`,
+  `MeshAnimation.keyframes`, `MeshDeformer` (bulge / pinch / wave / cylinder /
+  droplet / fisheye). CoreAnimation/CoreGraphics only, so it builds and tests on
+  macOS.
 
-Private API note: the libraries touch `_UIPortalView`, `CAFilter` and
-`CABackdropLayer`, resolved by name at runtime. Missing classes degrade to a
-snapshot / no filter instead of crashing. **For App Store submission set
-`usesPrivateAPIs = false` / gate every filter on `isAvailable`**; otherwise the
-private APIs carry the usual review risk. This is research/education code, not
-a drop-in production component.
+Private API note: the libraries touch `_UIPortalView`, `CAFilter`,
+`CABackdropLayer` and `CAMeshTransform`, resolved by name at runtime. Missing
+classes degrade to a snapshot / no filter / flat layer instead of crashing.
+**For App Store submission set `usesPrivateAPIs = false` / gate every filter on
+`isAvailable`**; otherwise the private APIs carry the usual review risk. This is
+research/education code, not a drop-in production component.
 
 Deployment: `Package.swift` declares iOS 13 / macOS 13, but the Xcode 27
 toolchain builds iOS with a **minimum of iOS 15** — the lower declaration is
@@ -72,7 +81,18 @@ All from the iPhone 18 Pro Max / iOS 27.2 simulator.
 | --- | --- |
 | ![video](Screenshots/video.png) | ![filters](Screenshots/filters_on.png) |
 
-At rest the portal and the snapshot render **pixel-identically** (see
+`Examples/MeshPlayground` — MeshKit deformers and the safe path:
+
+| Bulge | Cylinder | Fisheye |
+| --- | --- | --- |
+| ![bulge](Screenshots/mesh-playground/fullscreen-bulge.png) | ![cylinder](Screenshots/mesh-playground/cylinder.png) | ![fisheye](Screenshots/mesh-playground/fullscreen-fisheye.png) |
+
+| From-mode (content inside a fixed outline) | Safe mode (no private API) |
+| --- | --- |
+| ![from-mode](Screenshots/mesh-playground/from-mode.png) | ![safe](Screenshots/mesh-playground/safe-mode.png) |
+
+At rest the portal and the snapshot render **pixel-identically**, and the mesh
+safe path is pixel-identical to no mesh (see
 [What is tested](#what-is-tested-what-is-not)).
 
 ## Architecture
@@ -97,6 +117,13 @@ CAFilterKit               product
   CompositingFilter       plusL / plusD / sourceOver / multiply
   DistanceMask            rounded-rect signed-distance alpha mask
   BackdropBlur            gaussianBlur on CABackdropLayer + mask (main path)
+
+MeshKit                   product
+  MeshBuilder             grid → vertices/faces (pure geometry, macOS-tested)
+  CAMeshBridge            runtime CAMeshTransform factory + subdivision
+  MeshTransform           to/from modes, gating, CALayer.meshTransform (KVC)
+  MeshAnimation           CAKeyframeAnimation over same-topology meshes
+  MeshDeformer            bulge / pinch / wave / cylinder / droplet / fisheye
 ```
 
 A portal is a **container**: `PortalView` creates an `_UIPortalView` lazily and
@@ -169,6 +196,42 @@ CompositingFilter.plusL.apply(to: layer)      // layer.compositingFilter = "plus
 interpreted unreliably (pixel-identical output was observed). Prefer
 `gaussianBlur` + `DistanceMask`.
 
+### MeshKit
+
+```swift
+import MeshKit
+
+// To-mode: move the geometry, the content stretches with it.
+let bulge = MeshTransform.deformingGeometry(rows: 16, columns: 16) {
+    MeshDeformer.bulge(radius: 0.6, amount: 0.6)($0)
+}?.withSubdivision(1)
+
+layer.meshTransform = bulge
+
+// From-mode: fixed outline, content slides inside (refraction-style).
+let refract = MeshTransform.deformingContent(rows: 16, columns: 16) {
+    MeshDeformer.wave(axis: .horizontal, amplitude: 0.15, frequency: 2.2)($0)
+}
+
+// Animate meshes that share the same rows×columns topology.
+let frames = (0...24).map { i -> MeshTransform? in
+    let pulse = sin(CGFloat(i) / 24 * .pi)
+    return MeshTransform.deformingGeometry(rows: 16, columns: 16) {
+        MeshDeformer.bulge(radius: 0.5, amount: 0.1 + 0.55 * pulse)($0)
+    }
+}.compactMap { $0 }
+let animation = MeshAnimation.keyframes(frames, duration: 2)
+animation.repeatCount = .infinity
+layer.add(animation, forKey: "pulse")
+```
+
+Coordinates are normalized like `anchorPoint` (`(0,0)` top-left, `(1,1)`
+bottom-right). The private `CAMeshVertex` is **40 bytes** —
+`{CGPoint from; CAPoint3D to}`, with a 3D destination (`z = 0` in the plane) —
+so a 2D `to` misaligns the array and shatters the render. `w` face weights are
+left at their default zero. Set `meshTransform.usesPrivateAPIs = false` (or
+don't assign a mesh) for the App Store–safe flat path.
+
 ## Running the example
 
 ```bash
@@ -190,13 +253,14 @@ xcrun simctl launch <UDID> com.coreanimationkit.PortalPlayground \
 
 ### Demo apps
 
-Three standalone XcodeGen apps in `Examples/`, each depending on `../..`:
+Four standalone XcodeGen apps in `Examples/`, each depending on `../..`:
 
 | Demo | Shows | Launch arguments |
 | --- | --- | --- |
 | `ChatEffects` | Telegram-style bubble gradient: two hidden full-screen gradients at `alpha = 0`, each bubble is a `PortalView(matchesPosition: true)` — the bubble samples the gradient at its window position and slides over it while scrolling | `-safe 1`, `-scroll <pt>`, `-chrome 0`, `-dump <label>` |
 | `HeroPortal` | Hero push/pop with a portal mirroring the full-size destination image (`matchesTransform` not needed — the hero is a view transform animated frame by frame); toggle to a classic snapshot hero | `-mode portal\|snapshot`, `-freeze <0..1>`, `-duration <s>`, `-auto push\|pop`, `-safe 1`, `-chrome 0` |
 | `PortalPiP` | Mini-player over a plain frame-decoding video view (no `AVPlayerLayer`) next to the safe-mode snapshot miniature; optional `AVPlayerLayer` source with the dirty-marker toggle | `-mode both\|portal\|snapshot`, `-source frames\|player`, `-workaround 0\|1`, `-chrome 0`, `-dump <label>` |
+| `MeshPlayground` | Checkerboard/text/SF-Symbol content under a `MeshTransform`: switch bulge/pinch/wave/cylinder/droplet/fisheye, to/from mode, subdivision 0/1/2/auto, safe mode (flat), and a pulsing-bulge `MeshAnimation` | `-deformer bulge`, `-radius`, `-amount`, `-subdivision`, `-content 0\|1`, `-safe 0\|1`, `-animate 0\|1`, `-rows`, `-chrome 0` |
 
 ```bash
 cd Examples/ChatEffects && xcodegen generate && open ChatEffects.xcodeproj
@@ -220,17 +284,20 @@ Real runs on Xcode 27.2 / Swift 6.4.2, iOS 27.2 simulator (iPhone 18 Pro Max).
 
 **Unit tests**
 
-- `swift test` (macOS): **14/14** — CAPrivate KVC round-trip (bool/object,
-  unknown key no-op, class resolution), `ColorMatrix4x5` identity/scale/sepia,
-  `DistanceMask` size/gradient/sign, compositing filter assignment.
+- `swift test` (macOS): **28/28** — CAPrivate 4 (KVC round-trip, unknown key
+  no-op, class resolution), CAFilterKit 10 (`ColorMatrix4x5` identity/scale/
+  sepia, `DistanceMask` size/gradient/sign, compositing), MeshKit 14 (grid
+  counts, face-index invariants, struct-layout guard, deformer topology +
+  finiteness, factory/layer round-trip, safe-mode clear, subdivision,
+  keyframes).
 - iOS simulator (`xcodebuild test -scheme core-animation-kit-Package`):
-  **24/24** — PortalKit 8 (availability, KVC round-trip written *into*
+  **38/38** — PortalKit 8 (availability, KVC round-trip written *into*
   `_UIPortalView`, source attach + binding, safe mode creates no private view,
   safe mode captures a hidden source, mode switching rebuilds, AV dirty
-  marker), CAPrivate 4, CAFilterKit 12
-  (including `inputColorMatrix` and `inputRadius` actually reaching `CAFilter`).
-- iOS builds: `xcodebuild -scheme PortalKit` and `-scheme CAFilterKit` for the
-  iOS Simulator — **BUILD SUCCEEDED**; demo app — **BUILD SUCCEEDED**.
+  marker), MeshKit 14, CAPrivate 4, CAFilterKit 12 (including
+  `inputColorMatrix` and `inputRadius` actually reaching `CAFilter`).
+- iOS builds: `xcodebuild -scheme MeshKit|PortalKit|CAFilterKit` for the iOS
+  Simulator — **BUILD SUCCEEDED**; demo apps — **BUILD SUCCEEDED**.
 
 **Simulator checks (screenshots above)**
 
@@ -269,6 +336,24 @@ Real runs on Xcode 27.2 / Swift 6.4.2, iOS 27.2 simulator (iPhone 18 Pro Max).
   visible sources take a view snapshot (so `AVPlayerLayer` content is captured).
   PortalPlayground still builds and its safe mode renders.
 
+**Phase D — MeshKit (real runs)**
+
+- `CAMeshTransform` **does resolve** on the iOS 27.2 simulator: the factory,
+  `CAMutableMeshTransform` subdivision and `CALayer.meshTransform` KVC all
+  round-trip, and no MeshKit test skipped.
+- **The real `CAMeshVertex` is 40 bytes** — `{CGPoint from; CAPoint3D to}`, a 2D
+  source and a **3D** destination — read back from the ObjC type encoding
+  (`{CAMeshVertex={CGPoint=dd}{CAPoint3D=ddd}}`). A 2D `to` (32 bytes)
+  misaligns every following vertex and produces a shattered render; caught by
+  screenshot and now guarded by a struct-layout unit test.
+- Safe path is **pixel-identical to no mesh**: stage-only frames,
+  **0 / 3,785,760** pixels differ (max channel delta 0).
+- Live deformation vs flat: bulge **36.3%**, fisheye **50.0%** of stage pixels
+  differ. Animation: two frames 0.6 s apart differ in **15.1%** — the keyframe
+  animation runs.
+- Every deformer preserves topology (same vertex/face counts) and stays finite;
+  subdivision 0 / 1 / auto all render.
+
 **Not verified / negative results**
 
 - **`AVPlayerLayer` frozen-frame bug did not reproduce on iOS 27.2.** With the
@@ -286,6 +371,15 @@ Real runs on Xcode 27.2 / Swift 6.4.2, iOS 27.2 simulator (iPhone 18 Pro Max).
   matrix. `matchesAlpha = true` is exposed but the demo keeps it off because a
   detached source is attached at `alpha = 0`, which the mirrored alpha would
   inherit.
+- **MeshKit performance is not measured.** The ≈290 ns/vertex commit and
+  ≈1.2 ms 64×64 rebuild figures are quoted from the article, not reproduced
+  here.
+- MeshKit `z`/`depthNormalization` is left at the planar default (`z = 0`,
+  `"none"`); non-zero depth and other normalization strings are unverified. The
+  face `w` weights are left at zero (documented default) and not explored.
+- The bundled deformers are simple, self-defined closures; only topology and
+  finiteness are asserted — their exact shapes are a design choice, not a port
+  of a reference.
 - App Store review behavior is not tested (private APIs).
 
 ## Attribution
