@@ -44,8 +44,21 @@ honest only on older toolchains.
 
 ## Screenshots
 
-All from `Examples/PortalPlayground` on the iPhone 18 Pro Max / iOS 27.2
-simulator.
+All from the iPhone 18 Pro Max / iOS 27.2 simulator.
+
+| `Examples/ChatEffects` — bubble gradient, live portal | Scrolled — the gradient slides under the bubbles |
+| --- | --- |
+| ![chat](Screenshots/chat-effects/chat_initial.png) | ![chat scrolled](Screenshots/chat-effects/chat_scrolled.png) |
+
+| `Examples/HeroPortal` — portal hero, mid-transition | Classic snapshot hero, mid-transition |
+| --- | --- |
+| ![hero portal](Screenshots/hero-portal/hero_portal_mid.png) | ![hero snapshot](Screenshots/hero-portal/hero_snapshot_mid.png) |
+
+| `Examples/PortalPiP` — live portal and frozen snapshot miniatures |
+| --- |
+| ![pip](Screenshots/portal-pip/pip_frames_a.png) |
+
+`Examples/PortalPlayground`:
 
 | Mode | Live portal | App Store–safe (snapshot) |
 | --- | --- | --- |
@@ -73,7 +86,8 @@ CAPrivate                 internal target (not a product)
 PortalKit                 product
   PortalConfiguration     flags mirroring _UIPortalView
   PortalView              UIView container; private instance pinned to bounds
-  SnapshotOverlay         static fallback, captured after layout in a window
+  SnapshotOverlay         static fallback, captured after layout in a window;
+                          hidden sources are drawn layer-by-layer
   AVPlayerLayerSupport    infinite dirty-flag animation helper
   PortalView+SwiftUI      PortalViewRepresentable + .portal(to:)
 
@@ -174,6 +188,32 @@ xcrun simctl launch <UDID> com.coreanimationkit.PortalPlayground \
 # also: -mode pip|mirror|video|filters, -pan 0.5, -workaround 0, -filters 0
 ```
 
+### Demo apps
+
+Three standalone XcodeGen apps in `Examples/`, each depending on `../..`:
+
+| Demo | Shows | Launch arguments |
+| --- | --- | --- |
+| `ChatEffects` | Telegram-style bubble gradient: two hidden full-screen gradients at `alpha = 0`, each bubble is a `PortalView(matchesPosition: true)` — the bubble samples the gradient at its window position and slides over it while scrolling | `-safe 1`, `-scroll <pt>`, `-chrome 0`, `-dump <label>` |
+| `HeroPortal` | Hero push/pop with a portal mirroring the full-size destination image (`matchesTransform` not needed — the hero is a view transform animated frame by frame); toggle to a classic snapshot hero | `-mode portal\|snapshot`, `-freeze <0..1>`, `-duration <s>`, `-auto push\|pop`, `-safe 1`, `-chrome 0` |
+| `PortalPiP` | Mini-player over a plain frame-decoding video view (no `AVPlayerLayer`) next to the safe-mode snapshot miniature; optional `AVPlayerLayer` source with the dirty-marker toggle | `-mode both\|portal\|snapshot`, `-source frames\|player`, `-workaround 0\|1`, `-chrome 0`, `-dump <label>` |
+
+```bash
+cd Examples/ChatEffects && xcodegen generate && open ChatEffects.xcodeproj
+# identical for HeroPortal and PortalPiP
+```
+
+The demos dump a small layout probe to the app's `Documents`; the two scripts
+below compare it with simulator screenshots:
+
+```bash
+Examples/ChatEffects/tools/verify_probe.py <shot.png> <chat_probe.json>    # bubble colour vs window position
+Examples/PortalPiP/tools/verify_pip.py <a.png> <b.png> <pip_probe.json>    # live vs frozen miniature
+```
+
+`-freeze` holds the transition at a deterministic progress for a screenshot
+(the transition context is intentionally never completed).
+
 ## What is tested, what is not
 
 Real runs on Xcode 27.2 / Swift 6.4.2, iOS 27.2 simulator (iPhone 18 Pro Max).
@@ -184,9 +224,10 @@ Real runs on Xcode 27.2 / Swift 6.4.2, iOS 27.2 simulator (iPhone 18 Pro Max).
   unknown key no-op, class resolution), `ColorMatrix4x5` identity/scale/sepia,
   `DistanceMask` size/gradient/sign, compositing filter assignment.
 - iOS simulator (`xcodebuild test -scheme core-animation-kit-Package`):
-  **23/23** — PortalKit 7 (availability, KVC round-trip written *into*
+  **24/24** — PortalKit 8 (availability, KVC round-trip written *into*
   `_UIPortalView`, source attach + binding, safe mode creates no private view,
-  mode switching rebuilds, AV dirty marker), CAPrivate 4, CAFilterKit 12
+  safe mode captures a hidden source, mode switching rebuilds, AV dirty
+  marker), CAPrivate 4, CAFilterKit 12
   (including `inputColorMatrix` and `inputRadius` actually reaching `CAFilter`).
 - iOS builds: `xcodebuild -scheme PortalKit` and `-scheme CAFilterKit` for the
   iOS Simulator — **BUILD SUCCEEDED**; demo app — **BUILD SUCCEEDED**.
@@ -205,14 +246,41 @@ Real runs on Xcode 27.2 / Swift 6.4.2, iOS 27.2 simulator (iPhone 18 Pro Max).
 - `matchesTransform = true` reflection mode renders transformed content through
   the portal.
 
+**Phase C demos (real runs)**
+
+- **ChatEffects, hole-in-the-wall:** 27 probe points inside bubbles match the
+  hidden source gradient at the same window point — mean max channel delta
+  **0.7/255**, worst **1.2/255** (at rest and after a 300 pt scroll). After
+  scrolling, all **8/8** bubbles visible in both frames changed colour
+  (Δ 34–71/255): the gradient is anchored to the window, not the bubble, with no
+  `contentOffset` bookkeeping.
+- **ChatEffects, safe mode:** identical to the portal at rest (0.7/255), but
+  after scrolling the mean delta grows to **49/255** — the static snapshot keeps
+  its capture-time crop, which is the intended comparison.
+- **HeroPortal:** push and pop complete and restore the real views. Frozen at
+  45% both modes place the hero at the same geometry; high-frequency edge energy
+  in the hero region is **10.02 (portal)** vs **1.08 (upscaled snapshot)** —
+  ≈9×, matching the difference visible on the fine dot grid.
+- **PortalPiP:** two frames 0.7 s apart — plain-view source: portal **41.0%**
+  of miniature pixels changed, snapshot **0.0%**. `AVPlayerLayer` source: portal
+  **40.6%** (dirty marker on) / **40.8%** (off), snapshot **0.0%**.
+- **Safe-mode fallback fixed:** a hidden (`alpha = 0`) source used to produce a
+  blank `snapshotView`; hidden sources are now rendered layer-by-layer, while
+  visible sources take a view snapshot (so `AVPlayerLayer` content is captured).
+  PortalPlayground still builds and its safe mode renders.
+
 **Not verified / negative results**
 
 - **`AVPlayerLayer` frozen-frame bug did not reproduce on iOS 27.2.** With the
   dirty-flag helper *disabled*, the portal still showed live video (two frames
-  0.7 s apart differed in ~31%, same as with the helper enabled). The
-  `AVPlayerLayerSupport` helper is provided for OS versions where the portal
-  freezes, but its effect is **unverified in this environment** — treat the
-  freeze as version-dependent.
+  0.7 s apart differed in ~31%, same as with the helper enabled). Re-checked in
+  `Examples/PortalPiP`: **40.6%** with the marker vs **39.8%** without — within
+  noise. The `AVPlayerLayerSupport` helper is provided for OS versions where the
+  portal freezes, but its effect is **unverified in this environment** — treat
+  the freeze as version-dependent.
+- The hero transition is not interactive (no gesture-driven dismissal) and was
+  only measured on the simulator; its timing/perf on a device is untested. The
+  frame-decoding PiP source is a demo helper, not a production video pipeline.
 - `variableBlur`: experimental, unreliable on iOS 27 (see above).
 - Only the simulator was used; **no physical devices**, and no iOS 13/16
   matrix. `matchesAlpha = true` is exposed but the demo keeps it off because a

@@ -188,7 +188,7 @@ public final class PortalView: UIView {
 
     private func rebuildSnapshot() {
         guard let overlay = snapshotOverlay, let source = sourceView else { return }
-        overlay.update(source: source, matchesPosition: configuration.matchesPosition, in: self)
+        overlay.update(source: source, matchesPosition: configuration.matchesPosition)
     }
 }
 #endif
