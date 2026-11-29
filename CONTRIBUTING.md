@@ -6,14 +6,17 @@
 # If xcode-select points at Command Line Tools, select Xcode's toolchain first:
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 
-# macOS tests: CAPrivate + CAFilterKit + MeshKit (PortalKit compiles to an
-# empty module on macOS, its tests are UIKit-only).
+# macOS tests: CAPrivate + CAFilterKit + MeshKit + RefractionMath + GlassKit
+# (PortalKit and GlassView compile to empty modules on macOS; their tests are
+# UIKit-only).
 swift test
 
 # iOS builds
 xcodebuild -scheme PortalKit -destination 'generic/platform=iOS Simulator' build
 xcodebuild -scheme CAFilterKit -destination 'generic/platform=iOS Simulator' build
 xcodebuild -scheme MeshKit -destination 'generic/platform=iOS Simulator' build
+xcodebuild -scheme RefractionMath -destination 'generic/platform=iOS Simulator' build
+xcodebuild -scheme GlassKit -destination 'generic/platform=iOS Simulator' build
 
 # iOS tests (PortalKit KVC round-trip, safe mode, CAFilter inputs) on a
 # simulator — pick a booted/available device id from `xcrun simctl list`:
@@ -51,6 +54,18 @@ committed.
 - **Mesh private use is gated** by `MeshTransform.isAvailable` and the
   instance's `usesPrivateAPIs`; `CALayer.meshTransform` assignment is a no-op in
   the safe path.
+- **A portal only warps on `PortalView.replicatedLayer`.** The replicated
+  content is composited into the private portal's backing layer; a mesh on the
+  `PortalView` container or an ancestor does not reach it, and on iOS 27.2 a
+  mesh on the container layer blanked the view. Attach refraction meshes to
+  `replicatedLayer` and keep them behind the private-API gate.
+- **Apply a tint colour matrix once.** With three chromatic-aberration passes
+  summed by `plusL`, folding the matrix into every channel stacks its bias three
+  times and washes the glass out; put isolations on the channels and the tint on
+  the composite.
+- **The mesh boundary is anchored.** Use `Refraction.offset` (zero on the
+  silhouette), not `snellOffset` at `d = 0`; the pure formula has a vertical
+  tangent there.
 - Every piece of pure math (color matrices, distance masks) needs a unit test
   with a worked example; private-API tests skip when the class is unavailable.
 

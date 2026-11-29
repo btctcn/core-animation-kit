@@ -16,10 +16,14 @@ jobs:
         run: swift test
 
   ios-build:
-    name: iOS build (MeshKit, PortalKit, CAFilterKit)
+    name: iOS build (GlassKit, RefractionMath, MeshKit, PortalKit, CAFilterKit)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Build GlassKit
+        run: xcodebuild -scheme GlassKit -destination 'generic/platform=iOS Simulator' build
+      - name: Build RefractionMath
+        run: xcodebuild -scheme RefractionMath -destination 'generic/platform=iOS Simulator' build
       - name: Build MeshKit
         run: xcodebuild -scheme MeshKit -destination 'generic/platform=iOS Simulator' build
       - name: Build PortalKit

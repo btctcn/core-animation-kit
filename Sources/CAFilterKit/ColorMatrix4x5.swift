@@ -75,4 +75,32 @@ public struct ColorMatrix4x5: Equatable, Sendable {
     public var numbers: [NSNumber] {
         values.map { NSNumber(value: $0) }
     }
+
+    /// Composes two color matrices: applies `self` first, then `next`.
+    ///
+    /// Treats each matrix as a 5×5 affine transform (the last row is
+    /// `[0, 0, 0, 0, 1]`), so a channel-isolating matrix can be folded
+    /// together with a tint into the single matrix a `CAFilter` accepts.
+    public func concatenating(_ next: ColorMatrix4x5) -> ColorMatrix4x5 {
+        func row(_ matrix: ColorMatrix4x5, _ index: Int) -> [Float] {
+            Array(matrix.values[(index * 5)..<(index * 5 + 5)])
+        }
+        var result = [Float](repeating: 0, count: Self.valueCount)
+        for output in 0..<4 {
+            let nextRow = row(next, output)
+            for column in 0..<4 {
+                var sum: Float = 0
+                for input in 0..<4 {
+                    sum += nextRow[input] * row(self, input)[column]
+                }
+                result[output * 5 + column] = sum
+            }
+            var bias = nextRow[4]
+            for input in 0..<4 {
+                bias += nextRow[input] * row(self, input)[4]
+            }
+            result[output * 5 + 4] = bias
+        }
+        return ColorMatrix4x5(values: result)
+    }
 }

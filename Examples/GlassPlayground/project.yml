@@ -1,0 +1,28 @@
+name: GlassPlayground
+options:
+  bundleIdPrefix: com.coreanimationkit
+  deploymentTarget:
+    iOS: "15.0"
+packages:
+  core-animation-kit:
+    path: ../..
+settings:
+  base:
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    SWIFT_VERSION: "6.0"
+targets:
+  GlassPlayground:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    dependencies:
+      - package: core-animation-kit
+        product: GlassKit
+      - package: core-animation-kit
+        product: PortalKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.coreanimationkit.GlassPlayground
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
