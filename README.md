@@ -1,7 +1,7 @@
 # core-animation-kit
 
 Foundation libraries over a thin, runtime-only layer on top of private Core
-Animation. Three products today:
+Animation. Five products today:
 
 - **PortalKit** — a typed Swift API over the private `_UIPortalView` /
   `CAPortalLayer`: replicate one view's content elsewhere without copying the
@@ -13,11 +13,18 @@ Animation. Three products today:
   `rows × columns` vertex grid from a deformation closure, control subdivision,
   animate it, and apply it to a `CALayer`. Ships ready-made deformers (bulge,
   pinch, wave, cylinder, droplet, fisheye).
+- **RefractionMath** — pure CoreGraphics refraction profile for a rounded glass
+  edge: bevel height, Snell's law and the inward displacement, with the edge
+  anchored at zero for the mesh.
+- **GlassKit** — a reconstruction of the iOS 26 "Liquid Glass" material on
+  iOS 13+: portal + refraction mesh + edge blur + `colorMatrix` tint +
+  chromatic aberration + SDF rim. Research/education; every private use is
+  gated and there is an App Store–safe fallback.
 
 All share **CAPrivate**, a package-internal target that owns all
 `NSClassFromString` / KVC plumbing so it is not duplicated across libraries.
-`CAPrivate` is **not** a product: consumers can only depend on `PortalKit` /
-`CAFilterKit` / `MeshKit`.
+`CAPrivate` is **not** a product: consumers can only depend on the public
+products, `RefractionMath`, or `GlassKit`.
 
 > Technique described by the **Lazy Var** Telegram channel (`@lazy_var`). This
 > is an independent clean-room implementation — see [Attribution](#attribution).
@@ -39,6 +46,14 @@ All share **CAPrivate**, a package-internal target that owns all
   `MeshAnimation.keyframes`, `MeshDeformer` (bulge / pinch / wave / cylinder /
   droplet / fisheye). CoreAnimation/CoreGraphics only, so it builds and tests on
   macOS.
+- `RefractionMath` — `RefractionParameters`, `Refraction.height/slope/angles`,
+  `snellOffset` (the article formula) and `offset` (the mesh profile, anchored
+  to zero at the silhouette). Pure CoreGraphics; tests on macOS.
+- `GlassKit` — `GlassStyle`/`GlassTint`, `GlassView` (padded portal, refraction
+  mesh, uniform + edge `BackdropBlur`, `colorMatrix` tint, three-pass
+  chromatic aberration with `plusL`, SDF rim), `.glass(_:background:)` SwiftUI
+  modifier, safe mode via `UIVisualEffectView`. `PortalKit` gained a
+  `replicatedLayer` accessor so effects can attach to the replicated content.
 
 Private API note: the libraries touch `_UIPortalView`, `CAFilter`,
 `CABackdropLayer` and `CAMeshTransform`, resolved by name at runtime. Missing
@@ -91,6 +106,21 @@ All from the iPhone 18 Pro Max / iOS 27.2 simulator.
 | --- | --- |
 | ![from-mode](Screenshots/mesh-playground/from-mode.png) | ![safe](Screenshots/mesh-playground/safe-mode.png) |
 
+`Examples/GlassPlayground` — `GlassKit` over a high-frequency moving backdrop;
+on iOS 26+ it sits next to the native `UIGlassEffect`:
+
+| GlassKit (default) | Native `UIGlassEffect` side-by-side |
+| --- | --- |
+| ![glass](Screenshots/glass-playground/default.png) | ![native](Screenshots/glass-playground/native_side_by_side.png) |
+
+| Refraction off | Refraction exaggerated (`blur 0`, W 30, H 40) |
+| --- | --- |
+| ![no refraction](Screenshots/glass-playground/refraction_off.png) | ![refraction](Screenshots/glass-playground/refraction_exaggerated.png) |
+
+| Safe mode — system blur, no private API | Raw backdrop (glass hidden) |
+| --- | --- |
+| ![safe](Screenshots/glass-playground/safe.png) | ![backdrop](Screenshots/glass-playground/backdrop.png) |
+
 At rest the portal and the snapshot render **pixel-identically**, and the mesh
 safe path is pixel-identical to no mesh (see
 [What is tested](#what-is-tested-what-is-not)).
@@ -124,6 +154,19 @@ MeshKit                   product
   MeshTransform           to/from modes, gating, CALayer.meshTransform (KVC)
   MeshAnimation           CAKeyframeAnimation over same-topology meshes
   MeshDeformer            bulge / pinch / wave / cylinder / droplet / fisheye
+
+RefractionMath            product
+  RefractionParameters    W, H, T₀, p, n₁, n₂
+  Refraction              bevel height/slope, incident/refracted angles,
+                          Snell offset, rim-anchored mesh offset
+
+GlassKit                  product (UIKit-only, empty on macOS)
+  GlassStyle / GlassTint  parameters, the Regular 4×5 matrix
+  RefractionField         rounded-rect SDF → inward displacement
+  GlassRefraction         from-mode mesh over a padded portal canvas
+  GlassRim                SDF alpha image of the contour highlight
+  GlassView               the compositor + App Store–safe path
+  GlassView+SwiftUI       GlassViewRepresentable, .glass(_:background:)
 ```
 
 A portal is a **container**: `PortalView` creates an `_UIPortalView` lazily and
@@ -232,6 +275,49 @@ so a 2D `to` misaligns the array and shatters the render. `w` face weights are
 left at their default zero. Set `meshTransform.usesPrivateAPIs = false` (or
 don't assign a mesh) for the App Store–safe flat path.
 
+### RefractionMath
+
+```swift
+import RefractionMath
+
+let parameters = RefractionParameters()          // W 19, H 22, T₀ 49, p 2.7, n 1.5
+Refraction.snellOffset(distance: 6, parameters: parameters)  // ≈ 17 pt
+Refraction.offset(distance: 6, parameters: parameters)       // same, inside the bevel
+Refraction.offset(distance: 0, parameters: parameters)       // 0 — silhouette anchor
+```
+
+The article formula has a vertical tangent at the silhouette, so `snellOffset`
+tends to a large finite limit there (≈55 pt for the reference parameters).
+`offset` is the profile the mesh uses: it equals `snellOffset` from
+`rimBlend` (0.5 pt) inward and ramps to 0 on the contour, so the outer mesh
+ring never leaves the shape.
+
+### GlassKit
+
+```swift
+import GlassKit
+
+let glass = GlassView(style: GlassStyle(), backgroundSource: backdropView)
+glass.frame = CGRect(x: 40, y: 80, width: 300, height: 180)
+view.addSubview(glass)   // backdropView must sit behind it in the hierarchy
+
+// SwiftUI: the same pane over a backdrop UIView.
+background
+    .glass(GlassStyle(cornerRadius: 28), background: backdropView)
+
+// App Store–safe: system blur + tint, no private class touched.
+var safe = GlassStyle()
+safe.usesPrivateAPIs = false
+```
+
+A `GlassView` is a visual layer (`isUserInteractionEnabled = false` by
+default). The backdrop portal is padded by `GlassStyle.portalPadding` so the
+blur kernel never samples empty space at the silhouette. The refraction mesh is
+attached to `PortalView.replicatedLayer` — the backing layer that carries the
+replicated content. Attaching it to an ancestor (including the `PortalView`
+container) does **not** warp the portal; on iOS 27.2 a mesh on the container
+layer blanked the whole view (see the negative result below).
+
 ## Running the example
 
 ```bash
@@ -261,10 +347,11 @@ Four standalone XcodeGen apps in `Examples/`, each depending on `../..`:
 | `HeroPortal` | Hero push/pop with a portal mirroring the full-size destination image (`matchesTransform` not needed — the hero is a view transform animated frame by frame); toggle to a classic snapshot hero | `-mode portal\|snapshot`, `-freeze <0..1>`, `-duration <s>`, `-auto push\|pop`, `-safe 1`, `-chrome 0` |
 | `PortalPiP` | Mini-player over a plain frame-decoding video view (no `AVPlayerLayer`) next to the safe-mode snapshot miniature; optional `AVPlayerLayer` source with the dirty-marker toggle | `-mode both\|portal\|snapshot`, `-source frames\|player`, `-workaround 0\|1`, `-chrome 0`, `-dump <label>` |
 | `MeshPlayground` | Checkerboard/text/SF-Symbol content under a `MeshTransform`: switch bulge/pinch/wave/cylinder/droplet/fisheye, to/from mode, subdivision 0/1/2/auto, safe mode (flat), and a pulsing-bulge `MeshAnimation` | `-deformer bulge`, `-radius`, `-amount`, `-subdivision`, `-content 0\|1`, `-safe 0\|1`, `-animate 0\|1`, `-rows`, `-chrome 0` |
+| `GlassPlayground` | Moving gradient + grid backdrop under `GlassView`: sliders for corner radius, W/H/T₀/p/n/blur; toggles for refraction, chromatic aberration, rim, regular tint, safe mode, and — on iOS 26+ — a side-by-side native `UIGlassEffect` | `-pause 1`, `-refraction 0`, `-aberration 0`, `-rim 0`, `-tint 0`, `-safe 1`, `-native 1`, `-hideglass 1`, `-corner`, `-W`, `-H`, `-T`, `-p`, `-ior`, `-blur`, `-chrome 0` |
 
 ```bash
 cd Examples/ChatEffects && xcodegen generate && open ChatEffects.xcodeproj
-# identical for HeroPortal and PortalPiP
+# identical for HeroPortal, PortalPiP, MeshPlayground and GlassPlayground
 ```
 
 The demos dump a small layout probe to the app's `Documents`; the two scripts
@@ -284,20 +371,22 @@ Real runs on Xcode 27.2 / Swift 6.4.2, iOS 27.2 simulator (iPhone 18 Pro Max).
 
 **Unit tests**
 
-- `swift test` (macOS): **28/28** — CAPrivate 4 (KVC round-trip, unknown key
-  no-op, class resolution), CAFilterKit 10 (`ColorMatrix4x5` identity/scale/
-  sepia, `DistanceMask` size/gradient/sign, compositing), MeshKit 14 (grid
-  counts, face-index invariants, struct-layout guard, deformer topology +
-  finiteness, factory/layer round-trip, safe-mode clear, subdivision,
-  keyframes).
+- `swift test` (macOS): **53/53** — CAPrivate 4 (KVC round-trip, unknown key
+  no-op, class resolution), CAFilterKit 12 (`ColorMatrix4x5` identity/scale/
+  sepia/concatenation, `DistanceMask` size/gradient/sign, compositing),
+  MeshKit 14 (grid counts, face-index invariants, struct-layout guard, deformer
+  topology + finiteness, factory/layer round-trip, safe-mode clear,
+  subdivision, keyframes), RefractionMath 10, GlassKit 13
+  (`RefractionField`/mesh displacement, rim falloff, style defaults).
 - iOS simulator (`xcodebuild test -scheme core-animation-kit-Package`):
-  **38/38** — PortalKit 8 (availability, KVC round-trip written *into*
-  `_UIPortalView`, source attach + binding, safe mode creates no private view,
-  safe mode captures a hidden source, mode switching rebuilds, AV dirty
-  marker), MeshKit 14, CAPrivate 4, CAFilterKit 12 (including
-  `inputColorMatrix` and `inputRadius` actually reaching `CAFilter`).
-- iOS builds: `xcodebuild -scheme MeshKit|PortalKit|CAFilterKit` for the iOS
-  Simulator — **BUILD SUCCEEDED**; demo apps — **BUILD SUCCEEDED**.
+  **74/74** — PortalKit 9 (including `replicatedLayer`), MeshKit 14,
+  CAPrivate 4, CAFilterKit 14 (including `inputColorMatrix` and `inputRadius`
+  actually reaching `CAFilter`), RefractionMath 10, GlassKit 23 (9 view tests:
+  three-pass stack, safe path, no-source, rim/tint toggles, mode switching,
+  content and corner radius).
+- iOS builds: `xcodebuild -scheme
+  GlassKit|RefractionMath|MeshKit|PortalKit|CAFilterKit` for the iOS Simulator
+  — **BUILD SUCCEEDED**; demo apps — **BUILD SUCCEEDED**.
 
 **Simulator checks (screenshots above)**
 
@@ -354,6 +443,34 @@ Real runs on Xcode 27.2 / Swift 6.4.2, iOS 27.2 simulator (iPhone 18 Pro Max).
 - Every deformer preserves topology (same vertex/face counts) and stays finite;
   subdivision 0 / 1 / auto all render.
 
+**Phase E — GlassKit (real runs)**
+
+- **Spike:** the reference case reproduces the article: `z(6) = 18.66 pt`,
+  `θ₁ = 38.8°`, `θ₂ = 24.7°`, `offset(6) = 16.998 pt` (tolerance 0.1);
+  `offset` is anchored at 0 on the silhouette and non-increasing from the rim
+  blend to the edge width.
+- **Mesh placement is load-bearing:** `CAMeshTransform` must go on
+  `PortalView.replicatedLayer`. On iOS 27.2 a mesh on the `PortalView`
+  container or on a wrapper view did **not** warp the replicated content, and a
+  mesh on the container layer **blanked the view white**. The same mesh on the
+  replicated layer renders and warps correctly.
+- **Tint must be applied once.** Folding the Regular matrix into each
+  aberration channel stacked its +0.13 bias three times and washed the glass
+  out (panel mean 205/195/153 vs the 141/129/85 backdrop). Applying it once to
+  the composite gives 147/136/93.
+- **Pixel diffs** (panel crop 960×570 = 547,200 px, AE at 2% fuzz): glass vs
+  hidden glass **84.6%**; refraction on/off **10.0%** (**26.6%** with
+  exaggerated W 30 / H 40 and blur 0); rim on/off **10.3%**; tint on/off
+  **47.8%**; safe vs private **96.5%**; chromatic aberration on/off **0.3%**
+  at the default blur (**22.8%** of pixels differ at all with no fuzz; **3.4%**
+  at 2% fuzz in the exaggerated case). The aberration diff image is a red/blue
+  fringe along the contour and around high-contrast dots, as expected.
+- **Safe mode** is a `UIVisualEffectView` plus a tint: it renders with no
+  portal/mesh/filter and never crashes (unit test + screenshot).
+- **Native comparison:** on the iOS 27.2 simulator the native `UIGlassEffect`
+  blurs the whole surface more than the reconstruction and has a thinner rim.
+  The side-by-side is qualitative; **no pixel parity is claimed**.
+
 **Not verified / negative results**
 
 - **`AVPlayerLayer` frozen-frame bug did not reproduce on iOS 27.2.** With the
@@ -381,6 +498,23 @@ Real runs on Xcode 27.2 / Swift 6.4.2, iOS 27.2 simulator (iPhone 18 Pro Max).
   finiteness are asserted — their exact shapes are a design choice, not a port
   of a reference.
 - App Store review behavior is not tested (private APIs).
+- **GlassKit parity with native Liquid Glass is not pixel-verified.** The
+  reconstruction follows the article's model (portal + mesh + `colorMatrix`
+  tint + blur + `plusL` aberration + SDF rim), but the native look on the
+  simulator is noticeably blurrier and has a subtler rim; the defaults were
+  tuned qualitatively (base blur 0.6×, edge blur 1.4× `blurRadius`).
+- The rim is a generated SDF alpha image, **not** the private
+  `vibrantColorMatrix` filter named in the article. That filter was not used or
+  probed for availability.
+- Refraction/aberration/blur/tint performance is **not measured**; the
+  playground is a simulator-only visual demo.
+- Only iOS 27.2 simulator runs exist: no device runs, no iOS 13/16/26 matrix.
+  `GlassKit` declares iOS 13 but the Xcode 27 toolchain builds a minimum of
+  iOS 15 (see the deployment note).
+- The chromatic-aberration channel scales (1.08 / 1.0 / 0.92) and the rim
+  strength are design choices, not fitted to native.
+- Mesh subdivision is fixed at 1 with a ≈4 pt grid; other subdivisions and
+  grid densities are not evaluated visually.
 
 ## Attribution
 

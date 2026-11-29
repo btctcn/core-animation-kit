@@ -49,6 +49,16 @@ public final class PortalView: UIView {
         }
     }
 
+    /// The backing layer of the private `_UIPortalView` instance.
+    ///
+    /// The replicated content is composited by the render server into this
+    /// layer, so effects that must warp the content itself (a `CAMeshTransform`
+    /// for refraction) have to be attached here rather than to an ancestor.
+    /// `nil` in the App Store–safe path and when the class is unavailable.
+    public var replicatedLayer: CALayer? {
+        portal?.layer
+    }
+
     // MARK: Proxied properties
 
     public var usesPrivateAPIs: Bool {

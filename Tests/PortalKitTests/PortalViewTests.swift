@@ -73,6 +73,17 @@ final class PortalViewTests: XCTestCase {
     }
 
     @MainActor
+    func testReplicatedLayerIsThePrivatePortalBackingLayer() throws {
+        try XCTSkipUnless(PortalView.isAvailable, "private _UIPortalView is unavailable")
+        let portal = PortalView()
+        let instance = try XCTUnwrap(privatePortalInstance(in: portal))
+        XCTAssertTrue(portal.replicatedLayer === instance.layer)
+
+        portal.usesPrivateAPIs = false
+        XCTAssertNil(portal.replicatedLayer, "safe mode exposes no private layer")
+    }
+
+    @MainActor
     func testSwitchingModesRebuildsBackingView() throws {
         try XCTSkipUnless(PortalView.isAvailable, "private _UIPortalView is unavailable")
         let portal = PortalView()

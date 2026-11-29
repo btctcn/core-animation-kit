@@ -1,5 +1,6 @@
 .build/
 .swiftpm/
+Examples/*/build/
 *.xcodeproj
 xcuserdata/
 DerivedData/
